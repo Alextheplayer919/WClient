@@ -5,7 +5,6 @@ import android.net.Uri
 import com.retrivedmods.neon.application.AppContext
 import com.retrivedmods.neon.game.module.combat.ACAModule
 import com.retrivedmods.neon.game.module.combat.AntiKnockbackModule
-import com.retrivedmods.neon.game.module.combat.EnemyHunterModule
 import com.retrivedmods.neon.game.module.combat.HitAndRunModule
 import com.retrivedmods.neon.game.module.combat.HitboxModule
 import com.retrivedmods.neon.game.module.combat.KillauraModule
@@ -17,7 +16,6 @@ import com.retrivedmods.neon.game.module.combat.AutoHvHModule
 import com.retrivedmods.neon.game.module.combat.AutoPotModule
 import com.retrivedmods.neon.game.module.combat.AutoTotemModule
 import com.retrivedmods.neon.game.module.combat.HotbarSwitcherModule
-import com.retrivedmods.neon.game.module.combat.InfiniteAuraModule
 import com.retrivedmods.neon.game.module.misc.ArrayListModule
 import com.retrivedmods.neon.game.module.motion.NoClipModule
 import com.retrivedmods.neon.game.module.misc.AutoDisconnectModule
@@ -94,13 +92,11 @@ object ModuleManager {
             add(HotbarSwitcherModule())
             add(KillauraModule())
             add(AutoFightModule())
-            add(InfiniteAuraModule())
             add(ACAModule())
             add(AutoTotemModule())
             add(AutoEatModule())
             add(AutoPotModule())
             add(AutoHvHModule())
-            add(EnemyHunterModule())
             add(AntiKnockbackModule())
 
             add(HitAndRunModule())
