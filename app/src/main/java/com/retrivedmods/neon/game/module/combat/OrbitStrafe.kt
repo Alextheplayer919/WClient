@@ -4,6 +4,7 @@ import com.retrivedmods.neon.game.GameSession
 import com.retrivedmods.neon.game.entity.Entity
 import com.retrivedmods.neon.game.entity.LocalPlayer
 import com.retrivedmods.neon.game.utils.math.RotationUtils
+import org.cloudburstmc.math.vector.Vector3f
 import org.cloudburstmc.protocol.bedrock.packet.MovePlayerPacket
 
 /**
@@ -21,7 +22,8 @@ internal fun GameSession.orbitAround(
     radius: Float,
     tick: Long,
     direction: RotationUtils.SpinDirection,
-    orbit: RotationUtils.Orbit
+    orbit: RotationUtils.Orbit,
+    viewRotation: Vector3f = player.vec3Rotation
 ): Boolean {
     val next = orbit.next(player, target, radius, tick, direction) ?: return false
 
@@ -29,7 +31,7 @@ internal fun GameSession.orbitAround(
         MovePlayerPacket().apply {
             runtimeEntityId = player.runtimeEntityId
             position = next
-            rotation = player.vec3Rotation
+            rotation = viewRotation
             mode = MovePlayerPacket.Mode.NORMAL
             // Spinning happens mid air: never claim ground contact.
             onGround = false

@@ -40,6 +40,7 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
     private var predictionTicks by intValue("prediction_ticks", 2, 0..10)
     enum class RotationMode(override val displayName: String) : DisplayNamed {
         PREDICTIVE("Predictive"),
+        ORBIT("Orbit"),
         ABYSM("Abysm"),
         AUTO("Auto"),
         SMOOTH("Lynx Smooth"),
@@ -74,6 +75,8 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
 
     private var rotationMode by enumValue("rotation_mode", RotationMode.PREDICTIVE, RotationMode::class.java)
     private var verticalOffset by floatValue("vertical_offset", 0.3f, -1f..2f)
+    private var orbitAimRadius by floatValue("orbit_aim_radius", 1.5f, 0.25f..4f)
+    private var orbitAimSpeed by floatValue("orbit_aim_speed", 120f, 10f..360f)
 
     // Settings used by the imported Kiwi-style rotation handlers.
     private var randomizeRotations by boolValue("randomize", false)
@@ -121,6 +124,9 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
     private var rotationTickCounter = 0L
     private var smoothYaw = 0f
     private var smoothPitch = 0f
+    private var orbitAimTargetId: Long? = null
+    private var orbitAimAngle = 0f
+    private var orbitAimLastTick = Long.MIN_VALUE
 
     private fun resetRotations() {
         rotationEngine.resetState()
@@ -132,6 +138,9 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
         rotationContext = null
         rotationTarget = null
         previousRotationMode = null
+        orbitAimTargetId = null
+        orbitAimAngle = 0f
+        orbitAimLastTick = Long.MIN_VALUE
     }
 
     private var orbitCommanded = false
@@ -290,8 +299,16 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
         } else {
             resetRotations()
         }
-        if (strafe) {
-            orbitCommanded = strafeAroundTarget(primary, tick)
+        if (strafe && !(rotations && rotationMode == RotationMode.ORBIT)) {
+            // The orbit packet is sent after PredictiveRotator's camera-sync packet. Carry the
+            // computed aim rotation through that final position update so it cannot restore the
+            // pre-module camera rotation on the same tick.
+            val orbitViewRotation = if (rotationMode == RotationMode.PREDICTIVE && cameraSync && rotations) {
+                packet.rotation
+            } else {
+                player.vec3Rotation
+            }
+            orbitCommanded = strafeAroundTarget(primary, tick, orbitViewRotation)
         } else {
             orbitCommanded = false
             orbit.reset()
@@ -303,7 +320,10 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
         val delay = 1000L / cpsValue
         if (now - lastAttackTime < delay) return
 
-        for (target in targets) {
+        // Orbit mode is explicitly locked to its selected target; don't fire the rotating aim
+        // at every other entity in range during the same attack pass.
+        val attackTargets = if (rotations && rotationMode == RotationMode.ORBIT) listOf(primary) else targets
+        for (target in attackTargets) {
 
             if (tpAuraEnabled && now - tpCooldown >= tpSpeed) {
                 teleportTo(target)
@@ -343,6 +363,11 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
             rotationTarget = target.runtimeEntityId
             effectiveMode = selected
         }
+        if (selected == RotationMode.ORBIT) {
+            applyOrbitAim(player, target, packet)
+            return true
+        }
+
         if (selected == RotationMode.ABYSM) {
             styleSelector.pick(target.runtimeEntityId, player.posX, player.posZ, packet.tick)
             val targetChestY = feetY(target) + if (target is Player) height(target) * 0.6f else 0.9f
@@ -429,6 +454,38 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
             resetRotations()
         }
         return true
+    }
+
+    /**
+     * Orbit a virtual aim point around the locked target. Flight modules are invoked later in
+     * ModuleManager's packet-hook order and can use this rewritten packet yaw for their motion.
+     * This deliberately does not reposition the local player; it is distinct from the `strafe`
+     * option, which emits clientbound movement packets.
+     */
+    private fun applyOrbitAim(player: LocalPlayer, target: Entity, packet: PlayerAuthInputPacket) {
+        if (orbitAimTargetId != target.runtimeEntityId || packet.tick < orbitAimLastTick) {
+            orbitAimTargetId = target.runtimeEntityId
+            orbitAimAngle = 0f
+            orbitAimLastTick = packet.tick
+        } else {
+            val elapsedTicks = (packet.tick - orbitAimLastTick).coerceIn(0L, MAX_ORBIT_TICK_STEP)
+            orbitAimAngle = (orbitAimAngle + orbitAimSpeed * elapsedTicks / 20f) % 360f
+            orbitAimLastTick = packet.tick
+        }
+
+        val targetAnchorY = if (target is Player) {
+            feetY(target) + height(target) * ORBIT_PLAYER_EYE_FACTOR
+        } else {
+            feetY(target) + ORBIT_MOB_EYE_HEIGHT
+        }
+        val phase = Math.toRadians((target.rotationYaw + orbitAimAngle).toDouble())
+        val aimPoint = Vector3f.from(
+            target.posX + cos(phase).toFloat() * orbitAimRadius,
+            targetAnchorY,
+            target.posZ + sin(phase).toFloat() * orbitAimRadius
+        )
+        val (pitch, yaw) = calcAngle(player.vec3Position, aimPoint)
+        applyPacketRotation(packet, pitch, yaw, yaw)
     }
 
     private fun RotationMode.isKiwiMode(): Boolean = when (this) {
@@ -629,8 +686,8 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
      * by the distance the fly carried the player this tick and re-places them on the radius, so the
      * player circles the target instead of flying past it. Standing still means no spin.
      */
-    private fun strafeAroundTarget(entity: Entity, tick: Long): Boolean =
-        session.orbitAround(session.localPlayer, entity, strafeRadius, tick, spinDirection, orbit)
+    private fun strafeAroundTarget(entity: Entity, tick: Long, viewRotation: Vector3f): Boolean =
+        session.orbitAround(session.localPlayer, entity, strafeRadius, tick, spinDirection, orbit, viewRotation)
 
 
     private fun EntityUnknown.isMob(): Boolean {
@@ -640,9 +697,13 @@ class KillauraModule : Module("d4c_aura", ModuleCategory.Combat) {
     private companion object {
         const val RAD2DEG = 57.29577951308232
         const val ANTICIPATE_DEPTH = 3f
+        const val ORBIT_PLAYER_EYE_FACTOR = 0.85f
+        const val ORBIT_MOB_EYE_HEIGHT = 1.62f
+        const val MAX_ORBIT_TICK_STEP = 4L
 
         val LEGACY_ROTATION_MODES = mapOf(
             "Predictive" to RotationMode.PREDICTIVE.name,
+            "Orbit" to RotationMode.ORBIT.name,
             "Abysm" to RotationMode.ABYSM.name,
             "Auto" to RotationMode.AUTO.name,
             "HvHGod" to RotationMode.HVH_GOD.name,
